@@ -26,10 +26,10 @@
 
 use std::error::Error;
 
-use bitcoin::Transaction as Tx;
 use strict_encoding::{StrictDumb, StrictEncode};
 
 use crate::commit_verify::mpc::{self, Message, ProtocolId};
+use crate::dbc::WitnessTx;
 use crate::LIB_NAME_BPCORE;
 
 mod dbc {
@@ -88,11 +88,17 @@ impl<D: dbc::Proof> Anchor<D> {
 impl<D: dbc::Proof> Anchor<D> {
     /// Verifies that the transaction commits to the anchor and the anchor
     /// commits to the given message under the given protocol.
-    pub fn verify(
+    ///
+    /// The transaction is consumed through the [`WitnessTx`] trait — see
+    /// that trait's docs. `bitcoin::Transaction` implements it directly,
+    /// so existing call sites work unchanged. Other transaction types
+    /// (e.g. Elements / Liquid) can implement `WitnessTx` to participate
+    /// in this verification path.
+    pub fn verify<W: WitnessTx>(
         &self,
         protocol_id: impl Into<ProtocolId>,
         message: impl Into<Message>,
-        tx: &Tx,
+        tx: &W,
     ) -> Result<mpc::Commitment, VerifyError<D::Error>> {
         let mpc_commitment = self.convolve(protocol_id, message)?;
         self.dbc_proof

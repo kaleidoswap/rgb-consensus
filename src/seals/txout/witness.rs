@@ -21,6 +21,7 @@
 
 use std::marker::PhantomData;
 
+use bitcoin::hashes::Hash;
 use bitcoin::{Transaction as Tx, Txid};
 
 use super::{TxoSeal, VerifyError};
@@ -64,19 +65,8 @@ impl<Seal: TxoSeal, Dbc: dbc::Proof> SealWitness<Seal> for Witness<Dbc> {
     type Error = VerifyError<Dbc::Error>;
 
     fn verify_seal(&self, seal: &Seal, msg: &Self::Message) -> Result<(), Self::Error> {
-        // 1. The seal must match tx inputs
         let outpoint = seal.outpoint().ok_or(VerifyError::NoWitnessTxid)?;
-        if !self
-            .tx
-            .input
-            .iter()
-            .any(|txin| txin.previous_output == outpoint)
-        {
-            return Err(VerifyError::WitnessNotClosingSeal(outpoint));
-        }
-
-        // 2. Verify DBC with the giving closing method
-        self.proof.verify(msg, &self.tx).map_err(VerifyError::Dbc)
+        verify_seal_against_witness(&self.tx, seal, msg, &self.proof, &[outpoint])
     }
 
     fn verify_many_seals<'seal>(
@@ -87,20 +77,41 @@ impl<Seal: TxoSeal, Dbc: dbc::Proof> SealWitness<Seal> for Witness<Dbc> {
     where
         Seal: 'seal,
     {
-        for seal in seals {
-            // 1. Each seal must match tx inputs
-            let outpoint = seal.outpoint().ok_or(VerifyError::NoWitnessTxid)?;
-            if !self
-                .tx
-                .input
-                .iter()
-                .any(|txin| txin.previous_output == outpoint)
-            {
-                return Err(VerifyError::WitnessNotClosingSeal(outpoint));
-            }
-        }
-
-        // 2. Verify DBC with the giving closing method
-        self.proof.verify(msg, &self.tx).map_err(VerifyError::Dbc)
+        let outpoints: Vec<_> = seals
+            .into_iter()
+            .map(|seal| seal.outpoint().ok_or(VerifyError::NoWitnessTxid))
+            .collect::<Result<_, _>>()?;
+        verify_seal_against_witness(&self.tx, &(), msg, &self.proof, &outpoints)
     }
+}
+
+/// Generic seal-closure + DBC verification driven by [`WitnessTx`].
+///
+/// This is the shared helper that the bitcoin-flavored `Witness<D>`
+/// delegates to, AND that any Liquid / Elements adapter would call. The
+/// caller supplies a slice of outpoints that must all appear in
+/// `tx.input_outpoints()`.
+///
+/// `_seal_marker` is only used for type-inference convenience; pass a
+/// reference to the actual `Seal` (single-seal case) or `&()` (when
+/// the seals were already concentrated into `outpoints`).
+pub fn verify_seal_against_witness<W, Marker, Dbc>(
+    tx: &W,
+    _seal_marker: &Marker,
+    msg: &mpc::Commitment,
+    proof: &Dbc,
+    outpoints: &[bitcoin::OutPoint],
+) -> Result<(), VerifyError<Dbc::Error>>
+where
+    W: dbc::WitnessTx,
+    Dbc: dbc::Proof,
+{
+    let tx_inputs = tx.input_outpoints();
+    for outpoint in outpoints {
+        let tup = (outpoint.txid.to_byte_array(), outpoint.vout);
+        if !tx_inputs.iter().any(|i| *i == tup) {
+            return Err(VerifyError::WitnessNotClosingSeal(*outpoint));
+        }
+    }
+    proof.verify(msg, tx).map_err(VerifyError::Dbc)
 }

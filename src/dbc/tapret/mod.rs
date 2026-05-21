@@ -69,7 +69,7 @@ mod xonlypk;
 
 use bitcoin::key::{Secp256k1, UntweakedPublicKey};
 use bitcoin::taproot::LeafScript;
-use bitcoin::{ScriptBuf, TapNodeHash, Transaction as Tx};
+use bitcoin::{ScriptBuf, TapNodeHash};
 use strict_types::{StrictDeserialize, StrictSerialize};
 pub use tapscript::{TapretCommitment, TAPRET_SCRIPT_COMMITMENT_PREFIX};
 pub use tx::TapretError;
@@ -447,7 +447,29 @@ impl Proof<Method> for TapretProof {
 
     fn method(&self) -> Method { Method::TapretFirst }
 
-    fn verify(&self, msg: &Commitment, tx: &Tx) -> Result<(), ConvolveVerifyError> {
-        ConvolveCommitProof::<_, Tx, _>::verify(self, msg, tx)
+    /// Verifies that `tx` contains a P2TR output whose script_pubkey is
+    /// the TapretFirst commitment to `msg` under this proof's internal
+    /// key.
+    ///
+    /// We scan the tx's outputs for the first P2TR script_pubkey and
+    /// run the SPK-level `ConvolveCommitProof` against its bytes. This
+    /// is exactly what the previous `&Tx`-flavored path did internally,
+    /// minus the wrapping in a `bitcoin::TxOut` shape — which means the
+    /// same check now works against any `WitnessTx` implementor,
+    /// including Elements/Liquid transactions.
+    fn verify<W: crate::dbc::WitnessTx>(
+        &self,
+        msg: &Commitment,
+        tx: &W,
+    ) -> Result<(), ConvolveVerifyError> {
+        for spk_bytes in tx.output_script_pubkeys() {
+            let spk = ScriptBuf::from_bytes(spk_bytes);
+            if !spk.is_p2tr() {
+                continue;
+            }
+            // First P2TR output is the tapret commitment slot.
+            return ConvolveCommitProof::<_, ScriptBuf, _>::verify(self, msg, &spk);
+        }
+        Err(ConvolveVerifyError::CommitmentMismatch)
     }
 }

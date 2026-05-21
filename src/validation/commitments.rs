@@ -20,7 +20,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use bitcoin::Transaction as Tx;
 use strict_encoding::{StrictDeserialize, StrictDumb, StrictSerialize};
 
 use crate::commit_verify::mpc::Commitment;
@@ -94,7 +93,7 @@ impl dbc::Proof for DbcProof {
         }
     }
 
-    fn verify(&self, msg: &Commitment, tx: &Tx) -> Result<(), Self::Error> {
+    fn verify<W: crate::dbc::WitnessTx>(&self, msg: &Commitment, tx: &W) -> Result<(), Self::Error> {
         match self {
             DbcProof::Tapret(tapret) => tapret.verify(msg, tx).map_err(|err| match err {
                 ConvolveVerifyError::CommitmentMismatch => DbcError::CommitmentMismatch,

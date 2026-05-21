@@ -34,6 +34,8 @@ pub mod anchor;
 pub mod opret;
 pub mod tapret;
 mod proof;
+mod witness_tx;
 
 pub use anchor::Anchor;
 pub use proof::{DbcMethod, Method, MethodParseError, Proof};
+pub use witness_tx::WitnessTx;

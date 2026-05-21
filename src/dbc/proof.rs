@@ -23,10 +23,10 @@ use std::error::Error;
 use std::fmt::Debug;
 use std::str::FromStr;
 
-use bitcoin::Transaction as Tx;
 use strict_encoding::{StrictDecode, StrictDeserialize, StrictDumb, StrictEncode, StrictSerialize};
 
 use crate::commit_verify::mpc;
+use crate::dbc::WitnessTx;
 use crate::LIB_NAME_BPCORE;
 
 /// Trait defining DBC method - or enumberation of allowed DBC methods used by
@@ -94,6 +94,16 @@ pub trait Proof<M: DbcMethod = Method>:
     /// Returns a single-use seal closing method used by the DBC proof.
     fn method(&self) -> M;
 
-    /// Verifies DBC proof against the provided transaction.
-    fn verify(&self, msg: &mpc::Commitment, tx: &Tx) -> Result<(), Self::Error>;
+    /// Verifies DBC proof against the provided witness transaction.
+    ///
+    /// The transaction is consumed through the [`WitnessTx`] trait — see
+    /// that trait's docs for the minimal projection required. This makes
+    /// the verification path usable against any chain whose taproot /
+    /// OP_RETURN script_pubkey byte format matches Bitcoin's, including
+    /// Elements / Liquid.
+    ///
+    /// `bitcoin::Transaction` implements `WitnessTx` directly, so
+    /// existing call sites of the form `proof.verify(msg, &tx)` continue
+    /// to compile unchanged.
+    fn verify<W: WitnessTx>(&self, msg: &mpc::Commitment, tx: &W) -> Result<(), Self::Error>;
 }

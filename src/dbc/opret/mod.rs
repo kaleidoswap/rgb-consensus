@@ -25,7 +25,7 @@ mod tx;
 mod txout;
 mod spk;
 
-use bitcoin::Transaction as Tx;
+use bitcoin::ScriptBuf;
 use strict_encoding::{DefaultBasedStrictDumb, StrictDeserialize, StrictSerialize};
 
 use crate::commit_verify::mpc::Commitment;
@@ -77,7 +77,26 @@ impl Proof<Method> for OpretProof {
 
     fn method(&self) -> Method { Method::OpretFirst }
 
-    fn verify(&self, msg: &Commitment, tx: &Tx) -> Result<(), EmbedVerifyError<OpretError>> {
-        <Tx as EmbedCommitVerify<Commitment, OpretFirst>>::verify(tx, msg, self)
+    /// Verifies that `tx` contains an OP_RETURN output committing to
+    /// `msg` under this proof.
+    ///
+    /// We scan the tx's outputs for the first OP_RETURN and run the
+    /// SPK-level `EmbedCommitVerify` against its bytes. This is exactly
+    /// what the previous `&Tx`-flavored path did internally, minus the
+    /// surrounding tx envelope — which makes it work identically
+    /// against Elements/Liquid OP_RETURN outputs.
+    fn verify<W: crate::dbc::WitnessTx>(
+        &self,
+        msg: &Commitment,
+        tx: &W,
+    ) -> Result<(), EmbedVerifyError<OpretError>> {
+        for spk_bytes in tx.output_script_pubkeys() {
+            let spk = ScriptBuf::from_bytes(spk_bytes);
+            if !spk.is_op_return() {
+                continue;
+            }
+            return <ScriptBuf as EmbedCommitVerify<Commitment, OpretFirst>>::verify(&spk, msg, self);
+        }
+        Err(EmbedVerifyError::InvalidMessage(OpretError::NoOpretOutput))
     }
 }
